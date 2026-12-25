@@ -109,6 +109,17 @@ git clone https://github.com/LegendVAN-DLW/AT-Comfyui.git
 
 无第三方依赖，仅使用 Python 标准库。需要 ComfyUI 0.30.0+ 与 Python 3.10+。
 
+## 兼容性说明
+
+节点同时提供两套注册路径，两者互斥，不会重复出现：
+
+- **新版 ComfyUI / RunningHub（前端 1.5x 起）**：走 V3 `io.Schema`，参数类型完整下发，
+  不会出现 `UNKNOWN` 灰控件。
+- **老版 ComfyUI（无 `comfy_api`）**：自动退回 V1 `INPUT_TYPES`，行为与从前一致。
+
+参数顺序两套一致：`upload_url` → `video_select` → `video_path` → `timeout` → `stream_body`，
+`video` 为可选插座。节点面板里只会出现一个 `Upload to Host (AT)`。
+
 ## 和 AF-Comfyui 的关系
 
 本包与 `AF-Comfyui` 相互独立：模块名、目录名、类名、分类、显示名都不同，可以同时安装，

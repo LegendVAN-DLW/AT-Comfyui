@@ -154,7 +154,7 @@ def fingerprint() -> str:
         nodes_video_host._parse_reply,
         nodes_video_host._post,
         nodes_video_host._to_file,
-        nodes_video_host.ATVideoUploadToHost.upload,
+        nodes_video_host._upload_impl,
         nodes_media_tools._pick_path,
         nodes_media_tools.ATMediaProbe.probe,
         nodes_media_tools.ATUploadLedger.record,

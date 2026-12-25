@@ -294,121 +294,212 @@ def _address_of(body) -> str:
     return ""
 
 
-class ATVideoUploadToHost:
-    """把视频发送到临时图床或文件托管，返回访问地址。
+def _upload_impl(
+    upload_url, video=None, video_select="", video_path="", timeout=1800, stream_body=False,
+):
+    """上传实现。V3 与 V1 两条注册路径共用同一份逻辑，避免行为分叉。"""
+    endpoint = (upload_url or "").strip()
+    if not endpoint:
+        raise RuntimeError("请填写上传地址")
 
-    使用说明
-    --------
-    视频来源三选一，按优先级：
-      1. video 插座  —— 接入任意节点的 VIDEO 输出
-      2. video_path  —— 填写视频文件的完整路径
-      3. video_select —— 下拉框，列出 input 与 output 两个目录中现有的视频
+    scratch = tempfile.mkdtemp(prefix="videohost-")
+    try:
+        source, suffix = _to_file(video, video_path, video_select, scratch)
+        began = time.time()
+        status, body = _post(
+            endpoint, source, int(timeout), "", bool(stream_body), suffix
+        )
+        elapsed = time.time() - began
 
-    传输时以 512KB 分片从磁盘读取，内存占用与文件大小无关。
+        if not 200 <= status < 300:
+            detail = json.dumps(body, ensure_ascii=False)[:400] if body else ""
+            raise RuntimeError(f"上传失败 HTTP {status} {detail}")
 
-    输出：
-      视频URL  —— 接口返回的访问地址
-      创建时间 —— 上传完成时的 UTC 时间
-    """
+        address = _address_of(body)
+        if not address:
+            detail = json.dumps(body, ensure_ascii=False)[:400] if body else "空响应"
+            raise RuntimeError(f"响应中没有地址: {detail}")
 
-    CATEGORY = CATEGORY
-    FUNCTION = "upload"
-    OUTPUT_NODE = False
-    RETURN_TYPES = ("STRING", "STRING")
-    RETURN_NAMES = ("视频URL", "创建时间")
+        created = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S")
+        return (address, created)
+    finally:
+        shutil.rmtree(scratch, ignore_errors=True)
 
-    @classmethod
-    def INPUT_TYPES(cls):
-        return {
-            "required": {
-                "upload_url": (
-                    "STRING",
-                    {
-                        "default": DEFAULT_UPLOAD_URL,
-                        "multiline": False,
-                        "tooltip": "上传接口地址。已预填一个可用的临时图床，"
-                        "也可换成自己的端点。",
-                    },
-                ),
-            },
-            "optional": {
-                "video": (
-                    "VIDEO",
-                    {
-                        "tooltip": "接入视频。优先级最高。"
-                    },
-                ),
-                "video_select": (
-                    _dropdown_entries(),
-                    {
-                        "tooltip": "从 input 或 output 目录中选择现有视频文件。"
-                        "列表在节点加载时生成，新文件需重启后出现。"
-                    },
-                ),
-                "video_path": (
-                    "STRING",
-                    {
-                        "default": "",
-                        "multiline": False,
-                        "tooltip": "填写视频文件的完整路径，例如 D:\\videos\\result.mp4。",
-                    },
-                ),
-                "timeout": (
-                    "INT",
-                    {
-                        "default": 1800,
-                        "min": 1,
-                        "max": 9999,
-                        "tooltip": "上传超时时间，单位秒。大文件请调大。",
-                    },
-                ),
-                "stream_body": (
-                    "BOOLEAN",
-                    {
-                        "default": False,
-                        "tooltip": "关闭时先声明内容长度，速度更快；"
-                        "开启则边读边发，不预先声明长度。",
-                    },
-                ),
-            },
-        }
 
-    def upload(
-        self,
-        upload_url,
-        video=None,
-        video_select="",
-        video_path="",
-        timeout=1800,
-        stream_body=False,
-    ):
-        endpoint = (upload_url or "").strip()
-        if not endpoint:
-            raise RuntimeError("请填写上传地址")
+NODE_CLASS_MAPPINGS: dict[str, type] = {}
+NODE_DISPLAY_NAME_MAPPINGS: dict[str, str] = {}
 
-        scratch = tempfile.mkdtemp(prefix="videohost-")
-        try:
-            source, suffix = _to_file(video, video_path, video_select, scratch)
-            began = time.time()
-            status, body = _post(
-                endpoint, source, int(timeout), "", bool(stream_body), suffix
+# ---------------------------------------------------------------------------
+# 注册策略：优先 V3，老环境退回 V1，两者绝不并存——同一个显示名注册两次会在
+# 节点面板出现重复项，这正是之前"重复"的来源。
+#
+# 为什么优先 V3：新版 ComfyUI 前端（1.5x 起，RunningHub 为 1.62.3）会在
+# transformInputSpecV1ToV2 里把老式 INPUT_TYPES 的部分类型解析成 UNKNOWN，
+# 界面变成填不进值的灰色控件。V3 的 io.Schema 走 GET_NODE_INFO_V1() 独立通道，
+# 输出结构本身就是标准 V1 格式，因此新老前端都认。
+#
+# comfy_api.latest 不存在的老版本 ComfyUI 走 V1 分支，行为与从前一致。
+# ---------------------------------------------------------------------------
+try:
+    from comfy_api.latest import io as _io
+
+    class ATVideoUploadToHost(_io.ComfyNode):
+        """Upload to Host (AT)：把视频发到 HTTP 端点并返回访问地址。
+
+        视频来源三选一，优先级 video → video_path → video_select。
+        传输时以 512KB 分片从磁盘读取，内存占用与文件体积无关。
+        """
+
+        @classmethod
+        def define_schema(cls):
+            return _io.Schema(
+                node_id="ATVideoUploadToHost",
+                display_name="Upload to Host (AT)",
+                category="AT/上传",
+                description="上传视频到指定 HTTP 端点，返回访问地址。",
+                inputs=[
+                    _io.String.Input(
+                        "upload_url",
+                        default=DEFAULT_UPLOAD_URL,
+                        multiline=False,
+                        tooltip="上传接口地址。已预填一个可用的临时图床，也可换成自己的端点。",
+                    ),
+                    _io.Combo.Input(
+                        "video_select",
+                        options=_dropdown_entries(),
+                        default="",
+                        optional=True,
+                        tooltip="从 input 或 output 目录中选择现有视频文件。",
+                    ),
+                    _io.String.Input(
+                        "video_path",
+                        default="",
+                        optional=True,
+                        multiline=False,
+                        tooltip="填写视频文件的完整路径，例如 D:\\videos\\result.mp4。",
+                    ),
+                    _io.Int.Input(
+                        "timeout",
+                        default=1800,
+                        optional=True,
+                        min=1,
+                        max=9999,
+                        tooltip="上传超时时间，单位秒。大文件请调大。",
+                    ),
+                    _io.Boolean.Input(
+                        "stream_body",
+                        default=False,
+                        optional=True,
+                        tooltip="关闭时先声明内容长度，速度更快；开启则边读边发。",
+                    ),
+                    _io.Video.Input(
+                        "video",
+                        optional=True,
+                        tooltip="接入视频。优先级最高。",
+                    ),
+                ],
+                outputs=[
+                    _io.String.Output(display_name="视频URL"),
+                    _io.String.Output(display_name="创建时间"),
+                ],
             )
-            elapsed = time.time() - began
 
-            if not 200 <= status < 300:
-                detail = json.dumps(body, ensure_ascii=False)[:400] if body else ""
-                raise RuntimeError(f"上传失败 HTTP {status} {detail}")
+        @classmethod
+        def execute(
+            cls,
+            upload_url,
+            video_select="",
+            video_path="",
+            timeout=1800,
+            stream_body=False,
+            video=None,
+        ):
+            address, created = _upload_impl(
+                upload_url,
+                video=video,
+                video_select=video_select,
+                video_path=video_path,
+                timeout=timeout,
+                stream_body=stream_body,
+            )
+            return _io.NodeOutput(address, created)
 
-            address = _address_of(body)
-            if not address:
-                detail = json.dumps(body, ensure_ascii=False)[:400] if body else "空响应"
-                raise RuntimeError(f"响应中没有地址: {detail}")
+    NODE_CLASS_MAPPINGS["ATVideoUploadToHost"] = ATVideoUploadToHost
+    NODE_DISPLAY_NAME_MAPPINGS["ATVideoUploadToHost"] = "Upload to Host (AT)"
 
-            created = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S")
-            return (address, created)
-        finally:
-            shutil.rmtree(scratch, ignore_errors=True)
+except Exception:  # noqa: BLE001 - 老版本 ComfyUI 无 comfy_api，退回 V1 写法
+    class ATVideoUploadToHostV1:
+        """Upload to Host (AT) 的老式写法，仅在没有 comfy_api 的环境使用。"""
 
+        CATEGORY = "AT/上传"
+        FUNCTION = "upload"
+        OUTPUT_NODE = False
+        RETURN_TYPES = ("STRING", "STRING")
+        RETURN_NAMES = ("视频URL", "创建时间")
 
-NODE_CLASS_MAPPINGS = {"ATVideoUploadToHost": ATVideoUploadToHost}
-NODE_DISPLAY_NAME_MAPPINGS = {"ATVideoUploadToHost": "Upload to Host (AT)"}
+        @classmethod
+        def INPUT_TYPES(cls):
+            return {
+                "required": {
+                    "upload_url": (
+                        "STRING",
+                        {
+                            "default": DEFAULT_UPLOAD_URL,
+                            "multiline": False,
+                            "tooltip": "上传接口地址。已预填一个可用的临时图床，也可换成自己的端点。",
+                        },
+                    ),
+                },
+                "optional": {
+                    "video": ("VIDEO", {"tooltip": "接入视频。优先级最高。"}),
+                    "video_select": (
+                        _dropdown_entries(),
+                        {"tooltip": "从 input 或 output 目录中选择现有视频文件。"},
+                    ),
+                    "video_path": (
+                        "STRING",
+                        {
+                            "default": "",
+                            "multiline": False,
+                            "tooltip": "填写视频文件的完整路径，例如 D:\\videos\\result.mp4。",
+                        },
+                    ),
+                    "timeout": (
+                        "INT",
+                        {
+                            "default": 1800,
+                            "min": 1,
+                            "max": 9999,
+                            "tooltip": "上传超时时间，单位秒。大文件请调大。",
+                        },
+                    ),
+                    "stream_body": (
+                        "BOOLEAN",
+                        {
+                            "default": False,
+                            "tooltip": "关闭时先声明内容长度，速度更快；开启则边读边发。",
+                        },
+                    ),
+                },
+            }
+
+        def upload(
+            self,
+            upload_url,
+            video=None,
+            video_select="",
+            video_path="",
+            timeout=1800,
+            stream_body=False,
+        ):
+            return _upload_impl(
+                upload_url,
+                video=video,
+                video_select=video_select,
+                video_path=video_path,
+                timeout=timeout,
+                stream_body=stream_body,
+            )
+
+    NODE_CLASS_MAPPINGS["ATVideoUploadToHost"] = ATVideoUploadToHostV1
+    NODE_DISPLAY_NAME_MAPPINGS["ATVideoUploadToHost"] = "Upload to Host (AT)"
