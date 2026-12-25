@@ -23,7 +23,7 @@ except ImportError:  # pragma: no cover - ComfyUI always supplies this
 
 from .nodes_video_host import VIDEO_SUFFIXES, _resolve_name
 
-CATEGORY = "AT/上传"
+CATEGORY = "AT/视频出站"
 LEDGER_NAME = "at_upload_ledger.jsonl"
 
 
@@ -192,12 +192,13 @@ try:
 
             return _io.Schema(
                 node_id="ATMediaProbe",
-                display_name="Media Probe (AT)",
-                category="AT/上传",
+                display_name="视频体检 (AT)",
+                category="AT/视频出站",
                 description="上传前检查文件本身：空文件、截断、后缀、可读性。",
                 inputs=[
                     _io.Combo.Input(
                         "video_select",
+                        display_name="选择已有视频",
                         options=_dropdown_entries(),
                         default="",
                         optional=True,
@@ -205,6 +206,7 @@ try:
                     ),
                     _io.String.Input(
                         "video_path",
+                        display_name="或填视频路径",
                         default="",
                         multiline=False,
                         optional=True,
@@ -212,6 +214,7 @@ try:
                     ),
                     _io.Int.Input(
                         "expect_min_mb",
+                        display_name="期望最小(MB)",
                         default=0,
                         min=0,
                         max=100000,
@@ -248,12 +251,13 @@ try:
         def define_schema(cls):
             return _io.Schema(
                 node_id="ATUploadLedger",
-                display_name="Upload Ledger (AT)",
-                category="AT/上传",
+                display_name="上传台账 (AT)",
+                category="AT/视频出站",
                 description="把上传结果追加进本地台账，方便事后翻查对账。",
                 inputs=[
                     _io.String.Input(
                         "视频URL",
+                        display_name="视频地址",
                         default="",
                         multiline=False,
                         tooltip="接上传节点的 视频URL。",
@@ -289,8 +293,8 @@ try:
         "ATUploadLedger": ATUploadLedger,
     }
     NODE_DISPLAY_NAME_MAPPINGS = {
-        "ATMediaProbe": "Media Probe (AT)",
-        "ATUploadLedger": "Upload Ledger (AT)",
+        "ATMediaProbe": "视频体检 (AT)",
+        "ATUploadLedger": "上传台账 (AT)",
     }
 
 except Exception:  # noqa: BLE001 - 老版本 ComfyUI 无 comfy_api
@@ -356,6 +360,6 @@ except Exception:  # noqa: BLE001 - 老版本 ComfyUI 无 comfy_api
         "ATUploadLedger": ATUploadLedgerV1,
     }
     NODE_DISPLAY_NAME_MAPPINGS = {
-        "ATMediaProbe": "Media Probe (AT)",
-        "ATUploadLedger": "Upload Ledger (AT)",
+        "ATMediaProbe": "视频体检 (AT)",
+        "ATUploadLedger": "上传台账 (AT)",
     }

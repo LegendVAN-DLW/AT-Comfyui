@@ -4,19 +4,19 @@ ComfyUI 自定义节点：上传视频到指定的 HTTP 端点，返回访问地
 
 ## 节点
 
-分类统一在 `AT` → `上传`。
+分类统一在 `AT` → `视频出站`。
 
 | 类名 | 显示名 | 作用 |
 |---|---|---|
-| `ATVideoUploadToHost` | Upload to Host (AT) | 把视频发出去，返回地址 |
-| `ATMediaProbe` | Media Probe (AT) | 上传前先查文件本身有没有问题 |
-| `ATUploadLedger` | Upload Ledger (AT) | 把成功的地址追加到本地台账 |
+| `ATVideoUploadToHost` | 视频传图床 (AT) | 把视频发出去，返回地址 |
+| `ATMediaProbe` | 视频体检 (AT) | 上传前先查文件本身有没有问题 |
+| `ATUploadLedger` | 上传台账 (AT) | 把成功的地址追加到本地台账 |
 
 三个节点可以单独用，也可以串起来：**体检 → 上传 → 留档**。
 
 ---
 
-## Upload to Host (AT)
+## 视频传图床 (AT)
 
 ### 输入
 
@@ -58,7 +58,7 @@ ComfyUI 自定义节点：上传视频到指定的 HTTP 端点，返回访问地
 
 ---
 
-## Media Probe (AT)
+## 视频体检 (AT)
 
 上传之前先把文件查清楚，避免白跑一次。**只读本地文件，不发任何网络请求，不产生任何费用。**
 
@@ -79,7 +79,7 @@ ComfyUI 自定义节点：上传视频到指定的 HTTP 端点，返回访问地
 
 ---
 
-## Upload Ledger (AT)
+## 上传台账 (AT)
 
 把上传结果追加进本地台账，方便事后翻查和对账。
 
@@ -105,7 +105,7 @@ cd ComfyUI/custom_nodes
 git clone https://github.com/LegendVAN-DLW/AT-Comfyui.git
 ```
 
-重启 ComfyUI。节点出现在 `AT` → `上传` 分类下。
+重启 ComfyUI。节点出现在 `AT` → `视频出站` 分类下。
 
 无第三方依赖，仅使用 Python 标准库。需要 ComfyUI 0.30.0+ 与 Python 3.10+。
 
@@ -118,7 +118,7 @@ git clone https://github.com/LegendVAN-DLW/AT-Comfyui.git
 - **老版 ComfyUI（无 `comfy_api`）**：自动退回 V1 `INPUT_TYPES`，行为与从前一致。
 
 参数顺序两套一致：`upload_url` → `video_select` → `video_path` → `timeout` → `stream_body`，
-`video` 为可选插座。节点面板里只会出现一个 `Upload to Host (AT)`。
+`video` 为可选插座。节点面板里只会出现一个 `视频传图床 (AT)`。
 
 ## 和 AF-Comfyui 的关系
 

@@ -31,7 +31,7 @@ try:
 except ImportError:  # pragma: no cover - ComfyUI always supplies this
     folder_paths = None
 
-CATEGORY = "AT/上传"
+CATEGORY = "AT/视频出站"
 BLOCK = 512 * 1024
 VIDEO_SUFFIXES = (".mp4", ".mov", ".mkv", ".webm", ".avi", ".m4v", ".flv", ".wmv")
 DEFAULT_UPLOAD_URL = "https://imageproxy.zhongzhuan.chat/api/upload"
@@ -344,7 +344,7 @@ try:
     from comfy_api.latest import io as _io
 
     class ATVideoUploadToHost(_io.ComfyNode):
-        """Upload to Host (AT)：把视频发到 HTTP 端点并返回访问地址。
+        """视频传图床 (AT)：把视频发到 HTTP 端点并返回访问地址。
 
         视频来源三选一，优先级 video → video_path → video_select。
         传输时以 512KB 分片从磁盘读取，内存占用与文件体积无关。
@@ -354,18 +354,20 @@ try:
         def define_schema(cls):
             return _io.Schema(
                 node_id="ATVideoUploadToHost",
-                display_name="Upload to Host (AT)",
-                category="AT/上传",
+                display_name="视频传图床 (AT)",
+                category="AT/视频出站",
                 description="上传视频到指定 HTTP 端点，返回访问地址。",
                 inputs=[
                     _io.String.Input(
                         "upload_url",
+                        display_name="图床地址",
                         default=DEFAULT_UPLOAD_URL,
                         multiline=False,
                         tooltip="上传接口地址。已预填一个可用的临时图床，也可换成自己的端点。",
                     ),
                     _io.Combo.Input(
                         "video_select",
+                        display_name="选择已有视频",
                         options=_dropdown_entries(),
                         default="",
                         optional=True,
@@ -373,6 +375,7 @@ try:
                     ),
                     _io.String.Input(
                         "video_path",
+                        display_name="或填视频路径",
                         default="",
                         optional=True,
                         multiline=False,
@@ -380,6 +383,7 @@ try:
                     ),
                     _io.Int.Input(
                         "timeout",
+                        display_name="超时(秒)",
                         default=1800,
                         optional=True,
                         min=1,
@@ -388,18 +392,20 @@ try:
                     ),
                     _io.Boolean.Input(
                         "stream_body",
+                        display_name="边读边发",
                         default=False,
                         optional=True,
                         tooltip="关闭时先声明内容长度，速度更快；开启则边读边发。",
                     ),
                     _io.Video.Input(
                         "video",
+                        display_name="接入上游视频",
                         optional=True,
-                        tooltip="接入视频。优先级最高。",
+                        tooltip="接入上游节点输出的视频，优先级最高。",
                     ),
                 ],
                 outputs=[
-                    _io.String.Output(display_name="视频URL"),
+                    _io.String.Output(display_name="视频地址"),
                     _io.String.Output(display_name="创建时间"),
                 ],
             )
@@ -425,13 +431,13 @@ try:
             return _io.NodeOutput(address, created)
 
     NODE_CLASS_MAPPINGS["ATVideoUploadToHost"] = ATVideoUploadToHost
-    NODE_DISPLAY_NAME_MAPPINGS["ATVideoUploadToHost"] = "Upload to Host (AT)"
+    NODE_DISPLAY_NAME_MAPPINGS["ATVideoUploadToHost"] = "视频传图床 (AT)"
 
 except Exception:  # noqa: BLE001 - 老版本 ComfyUI 无 comfy_api，退回 V1 写法
     class ATVideoUploadToHostV1:
-        """Upload to Host (AT) 的老式写法，仅在没有 comfy_api 的环境使用。"""
+        """视频传图床 (AT) 的老式写法，仅在没有 comfy_api 的环境使用。"""
 
-        CATEGORY = "AT/上传"
+        CATEGORY = "AT/视频出站"
         FUNCTION = "upload"
         OUTPUT_NODE = False
         RETURN_TYPES = ("STRING", "STRING")
@@ -502,4 +508,4 @@ except Exception:  # noqa: BLE001 - 老版本 ComfyUI 无 comfy_api，退回 V1 
             )
 
     NODE_CLASS_MAPPINGS["ATVideoUploadToHost"] = ATVideoUploadToHostV1
-    NODE_DISPLAY_NAME_MAPPINGS["ATVideoUploadToHost"] = "Upload to Host (AT)"
+    NODE_DISPLAY_NAME_MAPPINGS["ATVideoUploadToHost"] = "视频传图床 (AT)"
