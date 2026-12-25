@@ -223,6 +223,7 @@ try:
                     ),
                     _io.Video.Input(
                         "video",
+                        display_name="接入上游视频",
                         optional=True,
                         tooltip="接入视频，读取其来源路径。",
                     ),
