@@ -78,189 +78,284 @@ def _human_bytes(size: int) -> str:
     return f"{value:.1f} PB"
 
 
-class ATMediaProbe:
-    """上传之前，先把视频文件本身查清楚。
+def _probe_impl(video=None, video_select="", video_path="", expect_min_mb=0):
+    """体检实现，V3/V1 共用。"""
+    lines: list[str] = []
+    path = _pick_path(video, video_path, video_select)
 
-    只读本地文件，不发任何网络请求，因此不会产生任何费用。
-    把「为什么传不上去」里属于文件本身的那部分原因，提前摆到台面上。
-    """
+    if not path:
+        report = "没有找到可检查的视频文件。\n" \
+                 "接入 video、选择 video_select，或填写 video_path 其中之一。"
+        return ("未就绪", report, 0)
 
-    CATEGORY = CATEGORY
-    FUNCTION = "probe"
-    OUTPUT_NODE = False
-    RETURN_TYPES = ("STRING", "STRING", "INT")
-    RETURN_NAMES = ("体检结论", "详细报告", "字节数")
+    size = os.path.getsize(path)
+    name = os.path.basename(path)
+    suffix = os.path.splitext(name)[1].lower()
 
-    @classmethod
-    def INPUT_TYPES(cls):
-        from .nodes_video_host import _dropdown_entries
+    lines.append(f"文件: {name}")
+    lines.append(f"路径: {path}")
+    lines.append(f"体积: {_human_bytes(size)}（{size} 字节）")
 
-        return {
-            "required": {},
-            "optional": {
-                "video": ("VIDEO", {"tooltip": "接入视频，读取其来源路径。"}),
-                "video_select": (
-                    _dropdown_entries(),
-                    {"tooltip": "从 input / output 目录里选一个现有视频。"},
-                ),
-                "video_path": (
-                    "STRING",
-                    {
-                        "default": "",
-                        "multiline": False,
-                        "tooltip": "或直接填视频文件的完整路径。",
-                    },
-                ),
-                "expect_min_mb": (
-                    "INT",
-                    {
-                        "default": 0,
-                        "min": 0,
-                        "max": 100000,
-                        "tooltip": "期望的最小体积（MB）。0 表示不检查。"
-                        "用来发现「传了个空文件/截断文件」。",
-                    },
-                ),
-            },
-        }
+    problems: list[str] = []
 
-    def probe(
-        self,
-        video=None,
-        video_select="",
-        video_path="",
-        expect_min_mb=0,
-    ):
-        lines: list[str] = []
-        path = _pick_path(video, video_path, video_select)
+    if size == 0:
+        problems.append("文件是空的（0 字节）。")
+    if suffix not in VIDEO_SUFFIXES:
+        problems.append(f"扩展名 {suffix or '(无)'} 不在常见视频后缀里。")
 
-        if not path:
-            report = "没有找到可检查的视频文件。\n" \
-                     "接入 video、选择 video_select，或填写 video_path 其中之一。"
-            return ("未就绪", report, 0)
+    if expect_min_mb > 0:
+        floor = int(expect_min_mb) * 1024 * 1024
+        if size < floor:
+            problems.append(
+                f"体积小于期望的 {expect_min_mb} MB，可能是截断或占位文件。"
+            )
 
-        size = os.path.getsize(path)
-        name = os.path.basename(path)
-        suffix = os.path.splitext(name)[1].lower()
+    readable = False
+    try:
+        with open(path, "rb") as handle:
+            head = handle.read(1)
+        if head:
+            readable = True
+        else:
+            problems.append("无法读取到任何字节。")
+    except OSError as error:
+        problems.append(f"读取失败: {error}")
 
-        lines.append(f"文件: {name}")
-        lines.append(f"路径: {path}")
-        lines.append(f"体积: {_human_bytes(size)}（{size} 字节）")
+    lines.append(f"后缀: {suffix or '(无)'}")
+    lines.append(f"可读: {'是' if readable else '否'}")
 
-        problems: list[str] = []
-
-        if size == 0:
-            problems.append("文件是空的（0 字节）。")
-        if suffix not in VIDEO_SUFFIXES:
-            problems.append(f"扩展名 {suffix or '(无)'} 不在常见视频后缀里。")
-
-        if expect_min_mb > 0:
-            floor = int(expect_min_mb) * 1024 * 1024
-            if size < floor:
-                problems.append(
-                    f"体积小于期望的 {expect_min_mb} MB，可能是截断或占位文件。"
-                )
-
-        readable = False
-        try:
-            with open(path, "rb") as handle:
-                head = handle.read(1)
-            if head:
-                readable = True
-            else:
-                problems.append("无法读取到任何字节。")
-        except OSError as error:
-            problems.append(f"读取失败: {error}")
-
-        lines.append(f"后缀: {suffix or '(无)'}")
-        lines.append(f"可读: {'是' if readable else '否'}")
-
-        if problems:
-            lines.append("")
-            lines.append("需要注意:")
-            for item in problems:
-                lines.append(f"  - {item}")
-            return ("需处理", "\n".join(lines), size)
-
+    if problems:
         lines.append("")
-        lines.append("结论: 文件本身没问题，可以上传。")
-        return ("就绪", "\n".join(lines), size)
+        lines.append("需要注意:")
+        for item in problems:
+            lines.append(f"  - {item}")
+        return ("需处理", "\n".join(lines), size)
+
+    lines.append("")
+    lines.append("结论: 文件本身没问题，可以上传。")
+    return ("就绪", "\n".join(lines), size)
 
 
-class ATUploadLedger:
-    """把一次上传的结果写进本地台账，方便事后翻查。
+def _record_impl(视频URL, 创建时间="", 备注=""):
+    """台账写入实现，V3/V1 共用。"""
+    url = (视频URL or "").strip()
+    if not url:
+        raise RuntimeError("视频URL 为空，没有可记录的地址")
 
-    写入 output 目录（缺失时退回临时目录）下的 at_upload_ledger.jsonl，
-    一行一条 JSON。只追加，不改写历史。
-    """
-
-    CATEGORY = CATEGORY
-    FUNCTION = "record"
-    OUTPUT_NODE = False
-    RETURN_TYPES = ("INT", "STRING")
-    RETURN_NAMES = ("累计条数", "台账路径")
-
-    @classmethod
-    def INPUT_TYPES(cls):
-        return {
-            "required": {
-                "视频URL": ("STRING", {"default": "", "multiline": False}),
-            },
-            "optional": {
-                "创建时间": ("STRING", {"default": "", "multiline": False}),
-                "备注": (
-                    "STRING",
-                    {
-                        "default": "",
-                        "multiline": False,
-                        "tooltip": "随手记一句，方便日后对账。可留空。",
-                    },
-                ),
-            },
-        }
-
-    def record(self, 视频URL, 创建时间="", 备注=""):
-        url = (视频URL or "").strip()
-        if not url:
-            raise RuntimeError("视频URL 为空，没有可记录的地址")
-
-        target_dir = ""
-        if folder_paths is not None:
-            try:
-                target_dir = folder_paths.get_output_directory()
-            except Exception:  # noqa: BLE001
-                target_dir = ""
-        if not target_dir or not os.path.isdir(target_dir):
-            import tempfile
-
-            target_dir = tempfile.gettempdir()
-
-        ledger = os.path.join(target_dir, LEDGER_NAME)
-        entry = {
-            "url": url,
-            "created_at": (创建时间 or "").strip()
-            or datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S"),
-            "note": (备注 or "").strip(),
-        }
-
-        with open(ledger, "a", encoding="utf-8") as handle:
-            handle.write(json.dumps(entry, ensure_ascii=False) + "\n")
-
-        count = 0
+    target_dir = ""
+    if folder_paths is not None:
         try:
-            with open(ledger, "r", encoding="utf-8") as handle:
-                count = sum(1 for line in handle if line.strip())
-        except OSError:
-            count = 1
+            target_dir = folder_paths.get_output_directory()
+        except Exception:  # noqa: BLE001
+            target_dir = ""
+    if not target_dir or not os.path.isdir(target_dir):
+        import tempfile
 
-        return (count, ledger)
+        target_dir = tempfile.gettempdir()
+
+    ledger = os.path.join(target_dir, LEDGER_NAME)
+    entry = {
+        "url": url,
+        "created_at": (创建时间 or "").strip()
+        or datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S"),
+        "note": (备注 or "").strip(),
+    }
+
+    with open(ledger, "a", encoding="utf-8") as handle:
+        handle.write(json.dumps(entry, ensure_ascii=False) + "\n")
+
+    count = 0
+    try:
+        with open(ledger, "r", encoding="utf-8") as handle:
+            count = sum(1 for line in handle if line.strip())
+    except OSError:
+        count = 1
+
+    return (count, ledger)
 
 
-NODE_CLASS_MAPPINGS = {
-    "ATMediaProbe": ATMediaProbe,
-    "ATUploadLedger": ATUploadLedger,
-}
-NODE_DISPLAY_NAME_MAPPINGS = {
-    "ATMediaProbe": "Media Probe (AT)",
-    "ATUploadLedger": "Upload Ledger (AT)",
-}
+
+
+# ---------------------------------------------------------------------------
+# 注册策略与 nodes_video_host 一致：优先 V3（新版前端不会把参数解析成
+# UNKNOWN），没有 comfy_api 的老环境退回 V1。两套互斥，节点面板只出现一个。
+# ---------------------------------------------------------------------------
+try:
+    from comfy_api.latest import io as _io
+
+    class ATMediaProbe(_io.ComfyNode):
+        """上传前体检：只读本地文件，不发网络请求，不产生任何费用。"""
+
+        @classmethod
+        def define_schema(cls):
+            from .nodes_video_host import _dropdown_entries
+
+            return _io.Schema(
+                node_id="ATMediaProbe",
+                display_name="Media Probe (AT)",
+                category="AT/上传",
+                description="上传前检查文件本身：空文件、截断、后缀、可读性。",
+                inputs=[
+                    _io.Combo.Input(
+                        "video_select",
+                        options=_dropdown_entries(),
+                        default="",
+                        optional=True,
+                        tooltip="从 input / output 目录里选一个现有视频。",
+                    ),
+                    _io.String.Input(
+                        "video_path",
+                        default="",
+                        multiline=False,
+                        optional=True,
+                        tooltip="或直接填视频文件的完整路径。",
+                    ),
+                    _io.Int.Input(
+                        "expect_min_mb",
+                        default=0,
+                        min=0,
+                        max=100000,
+                        optional=True,
+                        tooltip="期望的最小体积（MB）。0 表示不检查。",
+                    ),
+                    _io.Video.Input(
+                        "video",
+                        optional=True,
+                        tooltip="接入视频，读取其来源路径。",
+                    ),
+                ],
+                outputs=[
+                    _io.String.Output(display_name="体检结论"),
+                    _io.String.Output(display_name="详细报告"),
+                    _io.Int.Output(display_name="字节数"),
+                ],
+            )
+
+        @classmethod
+        def execute(cls, video_select="", video_path="", expect_min_mb=0, video=None):
+            verdict, report, size = _probe_impl(
+                video=video,
+                video_select=video_select,
+                video_path=video_path,
+                expect_min_mb=expect_min_mb,
+            )
+            return _io.NodeOutput(verdict, report, size)
+
+    class ATUploadLedger(_io.ComfyNode):
+        """把上传结果追加进本地台账。"""
+
+        @classmethod
+        def define_schema(cls):
+            return _io.Schema(
+                node_id="ATUploadLedger",
+                display_name="Upload Ledger (AT)",
+                category="AT/上传",
+                description="把上传结果追加进本地台账，方便事后翻查对账。",
+                inputs=[
+                    _io.String.Input(
+                        "视频URL",
+                        default="",
+                        multiline=False,
+                        tooltip="接上传节点的 视频URL。",
+                    ),
+                    _io.String.Input(
+                        "创建时间",
+                        default="",
+                        multiline=False,
+                        optional=True,
+                        tooltip="接上传节点的 创建时间，留空则用当前时间。",
+                    ),
+                    _io.String.Input(
+                        "备注",
+                        default="",
+                        multiline=False,
+                        optional=True,
+                        tooltip="随手记一句，可留空。",
+                    ),
+                ],
+                outputs=[
+                    _io.Int.Output(display_name="累计条数"),
+                    _io.String.Output(display_name="台账路径"),
+                ],
+            )
+
+        @classmethod
+        def execute(cls, 视频URL, 创建时间="", 备注=""):
+            count, path = _record_impl(视频URL, 创建时间, 备注)
+            return _io.NodeOutput(count, path)
+
+    NODE_CLASS_MAPPINGS = {
+        "ATMediaProbe": ATMediaProbe,
+        "ATUploadLedger": ATUploadLedger,
+    }
+    NODE_DISPLAY_NAME_MAPPINGS = {
+        "ATMediaProbe": "Media Probe (AT)",
+        "ATUploadLedger": "Upload Ledger (AT)",
+    }
+
+except Exception:  # noqa: BLE001 - 老版本 ComfyUI 无 comfy_api
+    class ATMediaProbeV1:
+        """老式写法，仅在没有 comfy_api 的环境使用。"""
+
+        CATEGORY = CATEGORY
+        FUNCTION = "probe"
+        OUTPUT_NODE = False
+        RETURN_TYPES = ("STRING", "STRING", "INT")
+        RETURN_NAMES = ("体检结论", "详细报告", "字节数")
+
+        @classmethod
+        def INPUT_TYPES(cls):
+            from .nodes_video_host import _dropdown_entries
+
+            return {
+                "required": {},
+                "optional": {
+                    "video": ("VIDEO", {"tooltip": "接入视频，读取其来源路径。"}),
+                    "video_select": (
+                        _dropdown_entries(),
+                        {"tooltip": "从 input / output 目录里选一个现有视频。"},
+                    ),
+                    "video_path": (
+                        "STRING",
+                        {"default": "", "multiline": False, "tooltip": "或直接填完整路径。"},
+                    ),
+                    "expect_min_mb": (
+                        "INT",
+                        {"default": 0, "min": 0, "max": 100000, "tooltip": "期望的最小体积。"},
+                    ),
+                },
+            }
+
+        def probe(self, video=None, video_select="", video_path="", expect_min_mb=0):
+            return _probe_impl(video, video_select, video_path, expect_min_mb)
+
+    class ATUploadLedgerV1:
+        """老式写法，仅在没有 comfy_api 的环境使用。"""
+
+        CATEGORY = CATEGORY
+        FUNCTION = "record"
+        OUTPUT_NODE = False
+        RETURN_TYPES = ("INT", "STRING")
+        RETURN_NAMES = ("累计条数", "台账路径")
+
+        @classmethod
+        def INPUT_TYPES(cls):
+            return {
+                "required": {"视频URL": ("STRING", {"default": "", "multiline": False})},
+                "optional": {
+                    "创建时间": ("STRING", {"default": "", "multiline": False}),
+                    "备注": ("STRING", {"default": "", "multiline": False}),
+                },
+            }
+
+        def record(self, 视频URL, 创建时间="", 备注=""):
+            return _record_impl(视频URL, 创建时间, 备注)
+
+    NODE_CLASS_MAPPINGS = {
+        "ATMediaProbe": ATMediaProbeV1,
+        "ATUploadLedger": ATUploadLedgerV1,
+    }
+    NODE_DISPLAY_NAME_MAPPINGS = {
+        "ATMediaProbe": "Media Probe (AT)",
+        "ATUploadLedger": "Upload Ledger (AT)",
+    }
